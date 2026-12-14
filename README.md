@@ -111,3 +111,6 @@ $env:JAVA_HOME = "<JDK 17 路径>"
 - ⚠️ 六个 GT/BW/GT++ 时运 Mixin（`isNatural` 三倍掉落门）同样因目标类不存在而由 `QzMinerMixinPlugin` 跳过；GTCEu 1.12.2 的矿石掉落走标准 `getItemDropped`/`getDrops`，`general.enableUnlimitedOreFortune*` 在这条路径上无效果。
 - ⚠️ 客户端预览渲染的 GL 路径按 1.7.10 基线保留（LWJGL2 / 固定管线入口，1.12.2 仍提供），shader 与 legacy 后端的实际绑定、深度档位与 HUD 渲染均未实机确认。
 
+### 作者
+- Qwen4 35B A3B（主要移植）
+- DeepSeek V4.1 Flash（前期移植）
