@@ -1,0 +1,49 @@
+package club.heiqi.qz_miner.chain.planner;
+
+import club.heiqi.qz_miner.compat.Qz112Compat;
+
+import net.minecraft.block.Block;
+import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.world.World;
+
+/**
+ * 与冻结 seed 同种的 live source 匹配器。
+ *
+ * <p>实例保存流体纯值身份与 seed 可用性，匹配时读取当前 source 状态。</p>
+ */
+public final class LiquidSourceBlockMatcher implements ChainBlockMatcher {
+
+    private final String seedFluidIdentity;
+    private final boolean seedSource;
+
+    /**
+     * 从冻结 seed 创建匹配器。
+     *
+     * @param seedBlock 冻结 seed 方块
+     * @param seedMetadata 冻结完整 metadata
+     */
+    public LiquidSourceBlockMatcher(Block seedBlock, int seedMetadata) {
+        this.seedFluidIdentity = ChainLiquidRules.fluidIdentity(seedBlock);
+        this.seedSource = ChainLiquidRules.isSeedSource(seedBlock, seedMetadata, seedFluidIdentity);
+    }
+
+    @Override
+    public boolean matches(EntityPlayer player, ChainTarget target) {
+        if (!seedSource || player == null || target == null || player.world == null) {
+            return false;
+        }
+
+        World world = player.world;
+        int x = target.getX();
+        int y = target.getY();
+        int z = target.getZ();
+        try {
+            Block candidateBlock = Qz112Compat.blockAt(world, x, y, z);
+            int candidateMetadata = Qz112Compat.metaAt(world, x, y, z);
+            return ChainLiquidRules.matchesSource(
+                    seedFluidIdentity, world, x, y, z, candidateBlock, candidateMetadata);
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
+    }
+}

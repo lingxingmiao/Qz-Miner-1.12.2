@@ -1,0 +1,197 @@
+package club.heiqi.qz_miner.chain.planner;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.Assert;
+import org.junit.Test;
+import club.heiqi.qz_miner.testsupport.MinecraftBootstrappedTest;
+
+import club.heiqi.qz_miner.chain.eventbus.ChainEventBus;
+import club.heiqi.qz_miner.chain.eventbus.event.ChainKeyPressed;
+import club.heiqi.qz_miner.chain.eventbus.event.PlanStarted;
+import club.heiqi.qz_miner.chain.eventbus.event.RightClickObserved;
+import club.heiqi.qz_miner.chain.mode.ChainSubMode;
+import club.heiqi.qz_miner.chain.statemachine.ChainStateMachine;
+import club.heiqi.qz_miner.compat.adapter.TileIdentityToken;
+import club.heiqi.qz_miner.testsupport.JavaSourceSlices;
+import net.minecraft.block.Block;
+import net.minecraft.block.material.Material;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.EnumHand;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+
+/** 宽泛右键目标解析与原事件窗口冻结 seed 的结构合同。 */
+public class ChainInteractPlannerSeedFreezeStructureTest extends MinecraftBootstrappedTest {
+private static final String PLANNER_PATH =
+            "src/main/java/club/heiqi/qz_miner/chain/planner/ChainInteractPlanner.java";
+    private static final String BRIDGE_PATH =
+            "src/main/java/club/heiqi/qz_miner/chain/planner/ChainPlanningEventBridge.java";
+    private static final UUID PLAYER = UUID.fromString("00000000-0000-0000-0000-0000000000B2");
+    private static final long TICK = 7L;
+    private static final long NANOS = 11L;
+    private static final long SERVER_ROUND = 42L;
+
+    /**
+     * 仅宽泛 RIGHT_CLICK 子模式接收 BLOCK/AIR，其他 Forge action 不进入解析。
+     *
+     * <p>断言的是<b>准入边界集合</b>而不是某段比较表达式：处理器内出现过的
+     * {@code PlayerInteractEvent.Action.*} 常量集合必须恰为 {BLOCK, AIR}，
+     * {@code ChainSubModeTrigger.*} 常量集合必须恰为 {RIGHT_CLICK}。
+     * 旧写法只否定一个 {@code RIGHT_CLICK_BLOCK} 字样——换成 switch、换用别的触发常量即漏检，
+     * 现在增删任何一个被接受的常量都会红，且加空白/换行不会误报。</p>
+     */
+    @Test
+    public void plannerAcceptsBlockAndAirOnlyForBroadRightClickTrigger() {
+        String handler = handlerBody();
+
+        // 1.12.2 没有 Action 枚举：准入边界改由事件子类表达。
+        // handler 直接判定 RightClickBlock，把两类「右键空气」收敛到 isRightClickAir()，
+        // 因此准入集合要扫整个 planner 源文件（含该辅助方法），而不是只扫 handler 方法体。
+        Assert.assertEquals("planner 只允许右键方块与右键空气三类事件进入目标解析",
+                new LinkedHashSet<String>(Arrays.asList("RightClickBlock", "RightClickItem", "RightClickEmpty")),
+                JavaSourceSlices.identifiersAfter(
+                        JavaSourceSlices.stripped(PLANNER_PATH), "PlayerInteractEvent."));
+        Assert.assertEquals("handler 只允许宽泛 RIGHT_CLICK 触发类型",
+                Collections.singleton("RIGHT_CLICK"),
+                JavaSourceSlices.identifiersAfter(handler, "ChainSubModeTrigger."));
+        JavaSourceSlices.assertBefore(handler, "ChainSubModeRegistry.getTrigger(",
+                "resolveInteractTarget(", "触发门必须先于目标解析");
+    }
+
+    /** 真值表验证 BLOCK/AIR 与液体路由，方法体检查共享射线委派及事件坐标的读取归属。 */
+    @Test
+    public void blockAndAirUseSeparateTargetSourcesWithLiquidFlag() {
+        assertRoute(ChainSubMode.INTERACT_LIQUID_SOURCE, false, true);
+        assertRoute(ChainSubMode.INTERACT_LIQUID_SOURCE, true, true);
+        assertRoute(ChainSubMode.INTERACT_BASE, true, true);
+        assertRoute(ChainSubMode.INTERACT_BASE, false, false);
+        assertRoute(ChainSubMode.INTERACT_CROP, false, false);
+        assertRoute(ChainSubMode.INTERACT_FERTILIZE_IMMATURE_CROP, false, false);
+
+        String dispatch = dispatchBody();
+        JavaSourceSlices.assertContains(dispatch, "ChainSubMode.INTERACT_LIQUID_SOURCE",
+                "液体子模式必须被显式识别");
+        JavaSourceSlices.assertContains(dispatch, "resolveRayTarget(", "dispatch 必须委派共享 ray 解析");
+        JavaSourceSlices.assertContains(dispatch, "resolveBlockEventTarget(",
+                "BLOCK 分支必须委派事件坐标解析");
+
+        String planner = JavaSourceSlices.stripped(PLANNER_PATH);
+        JavaSourceSlices.assertAbsent(rayBody(), "event.", "ray 解析不得读取 Forge 占位坐标");
+        Assert.assertEquals("共享射线只允许一个调用点", 1,
+                JavaSourceSlices.count(planner, "InteractionRayTrace.trace("));
+
+
+    }
+
+    /** block、完整 metadata 与 live TileEntity 必须按已解析目标在 publish 前立即纯值化。 */
+    @Test
+    public void plannerCapturesCompleteSeedBeforePublishingObservation() {
+        String handler = handlerBody();
+        JavaSourceSlices.assertBefore(handler, "resolveInteractTarget(", "freezeInteractSeed(",
+                "目标解析必须先于 seed 冻结");
+        JavaSourceSlices.assertBefore(handler, "freezeInteractSeed(", "new RightClickObserved(",
+                "seed 冻结必须先于事件构造");
+
+        int targetResolve = handler.indexOf("resolveInteractTarget(");
+        int freeze = handler.indexOf("freezeInteractSeed(");
+        String resolvedTargetVariable = JavaSourceSlices.assignmentTarget(handler, targetResolve, "目标解析赋值");
+        String frozenSeedVariable = JavaSourceSlices.assignmentTarget(handler, freeze, "seed 冻结赋值");
+        String observedArguments = JavaSourceSlices.callArguments(handler, "new RightClickObserved(",
+                "RightClickObserved 实参");
+        JavaSourceSlices.assertContains(observedArguments, resolvedTargetVariable,
+                "事件必须携带解析出的语义目标");
+        JavaSourceSlices.assertContains(observedArguments, frozenSeedVariable,
+                "事件必须携带冻结 seed（不得用后来 world 值覆盖）");
+
+        String seed = freezeSeedBody();
+        // 1.12.2 用 BlockPos + IBlockState 取代三元 int 坐标的 getBlock/getBlockMetadata/getTileEntity；
+        // 基线那三步读取收敛成 Qz112Compat.tileAt(...) 单点查询，随后必须立即纯值化。
+        JavaSourceSlices.assertBefore(seed, "Qz112Compat.tileAt(player.world,",
+                "CompatAdapters.captureTileIdentity(",
+                "live TileEntity 读取后必须立即纯值化");
+
+        int caught = seed.indexOf("catch (");
+        Assert.assertTrue("freezeInteractSeed 必须兜住世界读取异常", caught > 0);
+        Assert.assertTrue("读取异常必须收敛为 UNRESOLVED，而不是下一 tick 重猜",
+                seed.lastIndexOf("TileIdentityToken.unresolved()") > caught);
+    }
+
+    /** 驱动 ARMED 右键观测，验证 PlanStarted 保留冻结身份及工具轮次；桥的结构检查验证冻结分支优先。 */
+    @Test
+    public void stateMachineAndBridgePreferFrozenSeed() {
+        ChainEventBus bus = new ChainEventBus();
+        bus.bindMainThread(Thread.currentThread());
+        new ChainStateMachine(bus);
+        final List<PlanStarted> started = new ArrayList<PlanStarted>();
+        bus.subscribe(PlanStarted.class, started::add);
+
+        Block seedBlock = new TestBlock();
+        TileIdentityToken seedIdentity = TileIdentityToken.present("qz-test", "qz.test.TileEntity", "identity");
+        bus.publish(new ChainKeyPressed(PLAYER, 0, TICK, NANOS, true));
+        bus.drain();
+        bus.publish(new RightClickObserved(PLAYER, SERVER_ROUND, 0, TICK, NANOS, 1, 2, 3, 0, 1,
+                0.5F, 0.5F, 0.5F, seedBlock, 7, seedIdentity));
+        bus.drain();
+
+        Assert.assertEquals("ARMED 右键观测必须广播一次 PlanStarted", 1, started.size());
+        PlanStarted planStarted = started.get(0);
+        Assert.assertSame("冻结 seed 方块必须原样传播", seedBlock, planStarted.getSeedBlock());
+        Assert.assertEquals("冻结 seed metadata 必须原样传播", 7, planStarted.getSeedMeta());
+        Assert.assertSame("冻结 seed 身份 token 必须原样传播", seedIdentity, planStarted.getSeedTileIdentity());
+        Assert.assertEquals("工具轮次必须原样传播", SERVER_ROUND, planStarted.getServerRoundId());
+
+        String onPlanStarted = JavaSourceSlices.methodBody(JavaSourceSlices.stripped(BRIDGE_PATH),
+                "private void onPlanStarted(", "ChainPlanningEventBridge.onPlanStarted");
+        JavaSourceSlices.assertBefore(onPlanStarted, "event.getSeedBlock() != null",
+                "event.getSeedTileIdentity()", "冻结分支必须使用事件携带的身份 token");
+        JavaSourceSlices.assertBefore(onPlanStarted, "event.getSeedBlock() != null",
+                "new WorldBlockSeedResolver()", "冻结 seed 分支必须先于兼容 resolver");
+    }
+
+    /**
+     * 路由真值表。
+     *
+     * <p>1.12.2 移除了 1.7.10 的 {@code PlayerInteractEvent.Action} 枚举，改为按动作拆分的
+     * {@code RightClickBlock}/{@code RightClickItem}/{@code RightClickEmpty} 子类；且事件构造器
+     * 强制要求非空玩家，纯结构测试无法伪造。因此驱动 {@code resolvesBySharedRay} 的
+     * 事件无关重载，真值语义保持：BLOCK ↔ rightClickAir=false、AIR ↔ rightClickAir=true。</p>
+     */
+    private static void assertRoute(ChainSubMode subMode, boolean airEvent, boolean byRay) {
+        Assert.assertEquals(subMode + (airEvent ? " x AIR" : " x BLOCK") + " 的路由判定",
+                byRay, ChainInteractPlanner.resolvesBySharedRay(subMode, airEvent));
+    }
+
+    private static String handlerBody() {
+        return JavaSourceSlices.methodBody(JavaSourceSlices.stripped(PLANNER_PATH),
+                "public void onPlayerInteract(", "ChainInteractPlanner.onPlayerInteract");
+    }
+
+    private static String dispatchBody() {
+        return JavaSourceSlices.methodBody(JavaSourceSlices.stripped(PLANNER_PATH),
+                "private ResolvedInteractTarget resolveInteractTarget(", "ChainInteractPlanner.resolveInteractTarget");
+    }
+
+    private static String rayBody() {
+        return JavaSourceSlices.methodBody(JavaSourceSlices.stripped(PLANNER_PATH),
+                "private ResolvedInteractTarget resolveRayTarget(", "ChainInteractPlanner.resolveRayTarget");
+    }
+
+    private static String freezeSeedBody() {
+        return JavaSourceSlices.methodBody(JavaSourceSlices.stripped(PLANNER_PATH),
+                "private FrozenInteractSeed freezeInteractSeed(", "ChainInteractPlanner.freezeInteractSeed");
+    }
+
+    /** 冻结 seed 用的最小方块（纯身份载体）。 */
+    private static final class TestBlock extends Block {
+        private TestBlock() {
+            super(Material.WOOD);
+        }
+    }
+}

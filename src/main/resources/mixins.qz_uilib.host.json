@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "club.heiqi.uilib.mixin",
+  "refmap": "mixins.qz_miner.refmap.json",
+  "target": "@env(DEFAULT)",
+  "compatibilityLevel": "JAVA_8",
+  "client": [
+    "client.VanillaFontRendererMixin"
+  ],
+  "mixins": [],
+  "server": []
+}

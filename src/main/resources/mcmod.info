@@ -1,0 +1,19 @@
+[
+  {
+    "modid": "qz_miner",
+    "name": "Qz Miner",
+    "description": "Qz-Miner is a chain mining mod for Minecraft 1.12.2 + Forge, ported from the 1.7.10/GTNH baseline.",
+    "version": "${version}",
+    "mcversion": "${mcversion}",
+    "url": "https://github.com/QuanhuZeYu/Qz-Miner",
+    "authorList": ["QuanhuZeyu", "QuanhuHeiqi"],
+    "credits": "",
+    "logoFile": "",
+    "screenshots": [],
+    "parent": "",
+    "requiredMods": ["qz_uilib"],
+    "dependencies": [],
+    "dependants": [],
+    "useDependencyInformation": false
+  }
+]

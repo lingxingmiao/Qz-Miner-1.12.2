@@ -1,0 +1,108 @@
+package club.heiqi.uilib.host.client.font.context;
+
+import java.util.Objects;
+import club.heiqi.uilib.ui.scene.paint.PaintCommand;
+import club.heiqi.uilib.ui.scene.text.RasterSampling;
+import club.heiqi.uilib.ui.scene.text.TextLayout;
+import club.heiqi.uilib.ui.scene.text.font.nativefont.InkBounds;
+
+/** 根据已定位计划的logical墨迹与投影选择有界采样档位，需求裁剪和预算归GLVisibility与资源owner。
+ * 调用方将不同logicalEm拆为独立command；logical inkBounds只叠加command box和glyph原点。
+ * eye/near穿越和透视下未知墨迹边界取策略顶档，完全behind的需求交GLVisibility剔除。
+ */
+public final class FontPlanSampling {
+    private FontPlanSampling() {}
+
+    public static RasterSampling sampling(
+            PaintCommand command, FontRenderContext context, RasterPolicy policy) {
+        Objects.requireNonNull(command, "command");
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(policy, "policy");
+        if (command.kind != PaintCommand.Kind.TEXT || command.text == null)
+            throw new IllegalArgumentException("采样需要文本计划");
+        double em = command.text.style.logicalEm;
+        if (!Double.isFinite(em) || em <= 0) throw new IllegalArgumentException("无效统一logicalEm");
+        boolean hasGlyph = false;
+        for (TextLayout.Line line : command.text.lines())
+            for (TextLayout.Glyph glyph : line.glyphs()) {
+                hasGlyph = true;
+                if (glyph.logicalEm != em)
+                    throw new IllegalArgumentException(
+                            "FontPlanSampling不支持混logicalEm计划；须分为统一字号command");
+            }
+        if (!hasGlyph) return new RasterSampling(1, context.revision);
+        int[] sizes = policy.sizes();
+        int maximum = sizes[sizes.length - 1];
+        FontProjection projection = context.projection;
+        // 同一command逐角复用clip缓冲和投影结果。
+        double[] q = new double[4];
+        // 平行投影在整个logical x/y平面共用一次Jacobian。
+        if (projection.parallelXY()) {
+            projection.fillClip(command.box.x, command.box.y, 0, q);
+            double density = density(projection, q);
+            return selected(policy, density, em, maximum, context.revision);
+        }
+        double best = 0;
+        for (TextLayout.Line line : command.text.lines())
+            for (TextLayout.Glyph glyph : line.glyphs()) {
+                InkBounds ink = glyph.inkBounds;
+                if (!ink.known) return capped(maximum, em, context.revision);
+                double left = (double) command.box.x + glyph.x + ink.left,
+                        right = (double) command.box.x + glyph.x + ink.right;
+                double top = (double) command.box.y + glyph.y + ink.top,
+                        bottom = (double) command.box.y + glyph.y + ink.bottom;
+                if (!Double.isFinite(left)
+                        || !Double.isFinite(right)
+                        || !Double.isFinite(top)
+                        || !Double.isFinite(bottom)) return capped(maximum, em, context.revision);
+                if (right <= left || bottom <= top) continue;
+                double minW = Double.POSITIVE_INFINITY,
+                        maxW = Double.NEGATIVE_INFINITY,
+                        minNear = Double.POSITIVE_INFINITY,
+                        maxNear = Double.NEGATIVE_INFINITY;
+                for (int corner = 0; corner < 4; corner++) {
+                    double x = (corner & 1) == 0 ? left : right,
+                            y = (corner & 2) == 0 ? top : bottom;
+                    projection.fillClip(x, y, 0, q);
+                    double w = q[3], near = q[2] + w;
+                    if (!Double.isFinite(w) || !Double.isFinite(near))
+                        return capped(maximum, em, context.revision);
+                    minW = Math.min(minW, w);
+                    maxW = Math.max(maxW, w);
+                    minNear = Math.min(minNear, near);
+                    maxNear = Math.max(maxNear, near);
+                    if (w > 1e-9) {
+                        double d = projection.densityClip(q[0], q[1], w);
+                        if (!Double.isFinite(d)) return capped(maximum, em, context.revision);
+                        best = Math.max(best, d);
+                        // 最大值已到策略顶档，后续角点或保守边界只会维持同一结果。
+                        if (best * em >= maximum) return capped(maximum, em, context.revision);
+                    }
+                }
+                // quad四角跨越clip平面时保留潜在可见部分的最高采样质量。
+                if ((minW <= 1e-9 && maxW > 0) || (minNear <= 0 && maxNear > 0))
+                    return capped(maximum, em, context.revision);
+            }
+        return selected(policy, best, em, maximum, context.revision);
+    }
+
+    private static double density(FontProjection projection, double[] q) {
+        double density = projection.densityClip(q[0], q[1], q[3]);
+        if (Double.isFinite(density)) return density;
+        // 完全behind使用逻辑档，正tiny-w及数值退化/溢出取策略顶档。
+        double w = q[3];
+        return Double.isFinite(w) && w <= 0 ? 0 : Double.POSITIVE_INFINITY;
+    }
+
+    private static RasterSampling selected(
+            RasterPolicy policy, double density, double em, int maximum, long revision) {
+        double desired = density > 0 ? density * em : em;
+        return !Double.isFinite(desired)
+                ? capped(maximum, em, revision)
+                : new RasterSampling((float) (policy.rasterEm(desired) / em), revision);
+    }
+
+    private static RasterSampling capped(int maximum, double em, long revision) {
+        return new RasterSampling((float) (maximum / em), revision);
+    }
+}
