@@ -100,18 +100,14 @@ repositories {
         }
     }
     mavenCentral()
-    mavenLocal() // UILib 1.12.2 development 鍒跺搧鏈湴瀹夎浣嶇疆锛屽繀椤婚潬鍚?
+    mavenLocal()
+    providers.gradleProperty("uilibRepository").orNull?.let { repository ->
+        maven { url = uri(repository) }
+    }
 }
 
 dependencies {
-    // Qz-UILib 5.0锛欳ore 鎻愪緵閰嶇疆/Scene 妗嗘灦锛宮inecraft-host 鎻愪緵 1.12.2 瀹夸富銆?
-    // 涓?1.7.10 鍩虹嚎鍚岀増锛屽涓讳粠 Maven 瑙ｆ瀽鑰屼笉鍐呭祵銆?
-    val uilibRepositoryProvided = project.hasProperty("uilibRepository")
-    if (uilibRepositoryProvided) {
-        repositories.maven {
-            url = uri(project.property("uilibRepository").toString())
-        }
-    }
+    // 编译和测试使用公开的 Java 8 API，分发包使用下方含字体修复的 Core。
     implementation("asia.quanhuzeyu.uilib:core:${uilib_version}:java8") { isTransitive = false }
     runtimeOnly("asia.quanhuzeyu.uilib:font-adapter:${uilib_version}:java8") { isTransitive = false }
 
@@ -178,19 +174,6 @@ dependencies {
     }
 }
 
-// UILib 字体文件（fonts/**、unicode/**）位于 host 制品中，而 font-adapter 只带
-// runtime/font/**。ResourceFonts 通过 ResourceManager 从 qz_uilib 域读取这些字体，
-// 因此必须把 host 制品里的 assets/qz_uilib/** 也打进本 jar，否则启动即 FileNotFoundException。
-val uilibHostAssets by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
-dependencies {
-    uilibHostAssets("asia.quanhuzeyu.uilib:minecraft-host:${uilib_version}:development-java8") {
-        isTransitive = false
-    }
-}
-
 /*
  * 合并分发：把 UILib 核心（club.heiqi.uilib 包下类 + shadow 重定位依赖）直接打进本模组 jar，
  * 不再依赖 mods 目录里的独立核心模组（qz_uilib-core-java8.jar）。核心类与本工程宿主类零重叠
@@ -202,14 +185,10 @@ val uilibCore by configurations.creating {
     isCanBeResolved = true
 }
 dependencies {
-    // 合并进 jar 的 core 用本地重建版（含 FontTextService 止血兜底）。
-    // 原因：治本（FontResourcePreparation 候选回退）单独不足以覆盖 font="default" 候选为空——
-    // 已发布 beta5 core 的 candidates(style) 不回退 defaults，设置界面会崩（stableReplacement 抛异常）；
-    // 止血版 candidates(style) 在 chosen 为空时回退 defaults/全部具名字体，才不崩。
-    // 产出：Qz-UILib-Core 目录 `gradlew coreLegacyJar`。
-    // 开源发布：把含止血的 core 发布到 maven（mavenLocal 或 -PuilibRepository）后，可改回坐标依赖
-    //   uilibCore("asia.quanhuzeyu.uilib:core:${uilib_version}:java8") { isTransitive = false }
-    uilibCore(files("../Qz-UILib-Core/build/libs/qz_uilib-${uilib_version}-core-java8.jar"))
+    // beta5 发布版缺少 FontTextService 的空候选回退。CI 在工作区内构建修复版，
+    // 本地默认使用同级仓库的 coreLegacyJar，不回退到未修复的 Maven 版本。
+    val coreDir = providers.gradleProperty("uilibCoreDir").getOrElse("../Qz-UILib-Core")
+    uilibCore(files("$coreDir/build/libs/qz_uilib-${uilib_version}-core-java8.jar"))
 }
 
 /*
@@ -235,9 +214,9 @@ val uilibStagedAssetsDir = layout.buildDirectory.dir("staged/qz_uilib-assets")
 val stageUILibAssets by tasks.registering {
     val outDir = uilibStagedAssetsDir
     val fontRuntimeArtifacts = uilibFontRuntime
-    val hostArtifacts = uilibHostAssets
+    // Core 已包含全部字体与 Unicode 数据，不需要额外解析 minecraft-host。
     val coreArtifacts = uilibCore
-    inputs.files(fontRuntimeArtifacts, hostArtifacts, coreArtifacts)
+    inputs.files(fontRuntimeArtifacts, coreArtifacts)
     outputs.dir(outDir)
     doLast {
         val dest = outDir.get().asFile
@@ -245,7 +224,6 @@ val stageUILibAssets by tasks.registering {
         dest.mkdirs()
         val artifacts = ArrayList<File>()
         artifacts.addAll(fontRuntimeArtifacts.files)
-        artifacts.addAll(hostArtifacts.files)
         artifacts.addAll(coreArtifacts.files)
         artifacts.forEach { artifact ->
             val zip = ZipFile(artifact)

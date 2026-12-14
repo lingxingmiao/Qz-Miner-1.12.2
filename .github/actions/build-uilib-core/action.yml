@@ -1,0 +1,18 @@
+name: Build patched UILib Core
+description: Build the Java 8 Core with the FontTextService fallback for the Miner jar.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: lingxingmiao/Qz-UILib-Core
+        ref: 05e9b5140ea942d10157a0d9e8b3a91f3ae23c81
+        path: Qz-UILib-Core
+        persist-credentials: false
+    - name: Build coreLegacyJar with JDK 21
+      shell: bash
+      working-directory: Qz-UILib-Core
+      run: |
+        chmod +x gradlew
+        JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew --build-cache --stacktrace coreLegacyJar
+        echo "ORG_GRADLE_PROJECT_uilibCoreDir=$PWD" >> "$GITHUB_ENV"

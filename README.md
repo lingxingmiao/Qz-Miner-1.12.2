@@ -4,10 +4,9 @@
 
 ## 构建
 
-**前置依赖（必读）**：本工程把 [Qz-UILib-Core](../Qz-UILib-Core)（`5.0.0-beta5`）**合并进单 jar**——`build.gradle.kts` 的 `uilibCore` 直接引用同级目录构建出的 core jar（该 jar 含 `FontTextService` 止血兜底；治本 `FontResourcePreparation` 的候选回退单独不足以覆盖 `font=default` 候选为空的情况，止血必须入包，否则设置界面 `stableReplacement` 抛异常崩溃）。因此需：
+本工程将 [Qz-UILib-Core 修复版](https://github.com/lingxingmiao/Qz-UILib-Core/tree/05e9b5140ea942d10157a0d9e8b3a91f3ae23c81) 合并进模组。请使用与 CI 相同的提交 `05e9b514`，它修复了 `FontTextService` 在默认字体候选为空时打开设置界面崩溃的问题。公开的 `5.0.0-beta5` Core 只用于编译和测试，不用于打包。
 
-1. 把两个仓库按**同级目录**摆放（`…/Qz-UILib-Core` 与 `…/Qz-Miner-1.12.2` 平级）；
-2. **先构建 core**，再构建本工程。
+本地默认将两个仓库放在同级目录；也可在构建 Miner 时用 `-PuilibCoreDir=<Core 仓库路径>` 指定其他位置。GitHub Actions 会自动检出并构建该提交。
 
 ```powershell
 # 1. 先构建 Qz-UILib-Core（产出 core jar；工具链需 JDK 21）
@@ -28,12 +27,7 @@ $env:JAVA_HOME = "<JDK 17 路径>"
 - 另注意：`build.gradle.kts` 的块注释内严禁出现 KDoc 起始 token（斜杠+两星），否则 Kotlin DSL 编译器会静默丢弃其后全部脚本代码且不报错（详见文件内注释）。
 
 - RetroFuturaGradle 固定 `1.4.9`：`2.x` 的插件类编译到 class file 69，需要 JDK 25 才能加载，本机只有 17/21。
-- Qz-UILib 采用与 1.7.10 基线**同版**的 `5.0.0-beta5`，坐标 `asia.quanhuzeyu.uilib:minecraft-host:...:development-java8`。该制品不在公共 Maven 的 metadata 中，需先安装到本地仓库：
-
-```powershell
-# 解压发布页的 qz-uilib-minecraft-5.0.0-beta5-maven.zip，再把 asia/ 目录放进本地仓库
-./gradlew.bat build -PuilibRepository=file:///<自己的 maven 仓 URI>
-```
+- 字体与 Unicode 资源来自 Core，字体运行库来自 Maven Central 的 `font-adapter`，无需手动安装 `minecraft-host`。
 
 ## 与 1.7.10 基线的对应
 

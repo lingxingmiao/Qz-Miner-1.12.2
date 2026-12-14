@@ -37,6 +37,8 @@ jobs:
           build-scan-terms-of-use-agree: "yes"
           validate-wrappers: true
 
+      - name: Build patched UILib Core
+        uses: ./.github/actions/build-uilib-core
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
