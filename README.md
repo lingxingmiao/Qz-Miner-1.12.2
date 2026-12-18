@@ -1,6 +1,6 @@
 # Qz-Miner 1.12.2 移植工程
 
-本工程是 [Qz-Miner](../Qz-Miner)（1.7.10 / GTNH 基线，`5.5.1`）在 **Minecraft 1.12.2 + Forge 14.23.5.2864 + MCP stable 39** 上的移植产物，以 [Bandit](../Bandit)（Elytra 1.12.2 连锁挖矿模板）的构建骨架为基底。
+本工程是 [Qz-Miner](https://github.com/QuanhuZeYu/Qz-Miner)（1.7.10 / GTNH 基线，`5.5.1`）在 **Minecraft 1.12.2 + Forge 14.23.5.2864 + MCP stable 39** 上的移植产物，以 [Bandit](../Bandit)（Elytra 1.12.2 连锁挖矿模板）的构建骨架为基底。
 
 ## 构建
 
